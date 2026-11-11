@@ -13,8 +13,8 @@
             .hash = "r4os_r4cc-0.1.4-E2UJwLpPAQCanKcL0Pf8Q-D3L1cZbPSAFDaCVmcNXJUl",
         },
         .r4os_r4pack = .{
-            .url = "https://github.com/R4OSDev/r4os-app-r4pack/archive/d4cdcd9532a514374de87c62218ddb9e2ed5b6ea.tar.gz",
-            .hash = "r4os_r4pack-0.1.7-tbCoZkeeAQAx2KZh7RSrFiymT_UtMv47GfLK0oBglL8m",
+            .url = "https://github.com/R4OSDev/r4os-app-r4pack/archive/782b2156a7521f75411eab3249c8afb8f2f4199a.tar.gz",
+            .hash = "r4os_r4pack-0.1.7-tbCoZvyvAQBQPbDgxJCnPKlEmDkwqc3rBG7PUtODFzh_",
         },
     },
     .paths = .{
