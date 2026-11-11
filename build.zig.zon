@@ -9,8 +9,8 @@
             .hash = "r4os_sdk-0.64.205-NnPzAjU9DQKOKlekYrbzgkjX01YF2uWGOLJTAovBWfit",
         },
         .r4os_r4cc = .{
-            .url = "https://github.com/R4OSDev/r4os-app-r4cc/archive/f9a629e421a4282e5cc35058379f19cf5d56b815.tar.gz",
-            .hash = "r4os_r4cc-0.1.4-E2UJwNNPAQBjcPAdUJ4neIljsoaDTsPYP1GrTyZFJ5kR",
+            .url = "https://github.com/R4OSDev/r4os-app-r4cc/archive/c15da311c7e634c3ccbb32164f481901302f040c.tar.gz",
+            .hash = "r4os_r4cc-0.1.4-E2UJwLpPAQCanKcL0Pf8Q-D3L1cZbPSAFDaCVmcNXJUl",
         },
         .r4os_r4pack = .{
             .url = "https://github.com/R4OSDev/r4os-app-r4pack/archive/d4cdcd9532a514374de87c62218ddb9e2ed5b6ea.tar.gz",
