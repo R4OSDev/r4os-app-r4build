@@ -4,7 +4,7 @@
 
 ## Package
 
-- Version: `0.1.3`
+- Version: `0.1.6`
 - Image target: `/SOFTWARE/R4CODE/R4BUILD.R4X`
 - Image scope: `full`
 - Canonical project manifest: `module.R4MF`
@@ -18,14 +18,13 @@ On Windows:
 
     Build.bat
 
-On Linux or macOS:
+On Linux:
 
     ./Build.sh
 
-The build starters resolve the current local R4OS dependency checkouts through
-`Settings.R4S`. The URL and hash entries in `build.zig.zon` record the
-last verified standalone dependency identities; workspace builds use the
-mapped local checkouts.
+The build starters verify the pinned SDK and its matched Contract, Libraries
+and host tools. `build.zig.zon` also pins the shared compiler and packer cores
+owned by R4CC and R4Pack.
 
 ## Documentation
 

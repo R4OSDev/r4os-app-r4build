@@ -21,11 +21,19 @@ const c_toolchain_path = "C:\\R4OS\\SDK\\Toolchains\\C\\bin\\R4CC.R4X";
 const c_toolchain_status_path = "C:\\R4OS\\SDK\\Toolchains\\C\\R4CC.STATUS";
 const packer_path = "C:\\SOFTWARE\\R4CODE\\R4PACK.R4X";
 
-pub fn r4_app_main(r4_app: *r4os.App) i32 {
-    var app = App{ .sys = r4_app.system() };
-    const rc = app.run(trim(zSlice(app.sys.argsRaw())));
+pub fn r4_app_main(root: *r4os.App2) i32 {
+    var output: r4os.launch_io.Output = undefined;
+    if (r4os.launch_io.Output.init(root, &output) != 0) return 1;
+    var app = App{ .root = root, .sys = root.system(), .output = &output };
+    app.records = r4os.diagnostics.core.BoundedDiagnosticBuffer.init(&app.record_storage) catch {
+        _ = output.close();
+        return 1;
+    };
+    const code = app.run(trim(root.args()));
     _ = app.flushLog();
-    return rc;
+    const close = output.close();
+    if (root.shouldClose()) return 0;
+    return if (code == 0 and (output.failed or close != 0)) 1 else code;
 }
 
 const Mode = enum {
@@ -40,7 +48,11 @@ const Token = struct {
 };
 
 const App = struct {
+    root: *r4os.App2,
     sys: r4os.r4sys.Context,
+    output: *r4os.launch_io.Output,
+    record_storage: [log_capacity + 8]u8 = undefined,
+    records: r4os.diagnostics.core.BoundedDiagnosticBuffer = undefined,
     project_buffer: [project_buffer_capacity]u8 = undefined,
     plan_buffer: [plan_buffer_capacity]u8 = undefined,
     convert_buffer: [project_buffer_capacity]u8 = undefined,
@@ -54,6 +66,16 @@ const App = struct {
 
     fn run(self: *App, args: []const u8) i32 {
         self.resetLog();
+        var failure: r4os.arguments.Failure = .{};
+        var cursor = r4os.arguments.ArgCursor.init(args, .{}, &failure) catch {
+            self.logLine("error: invalid UTF8 command line");
+            return 1;
+        };
+        while (cursor.next() catch {
+            self.logLine("error: invalid complete argument grammar");
+            return 1;
+        }) |_| {}
+
         self.logLine("R4BUILD");
         if (args.len == 0 or equalsIgnoreCase(args, "HELP") or equalsIgnoreCase(args, "/?")) {
             self.printUsage();
@@ -63,10 +85,10 @@ const App = struct {
         const parsed = takeToken(args);
         if (parsed) |command| {
             if (equalsIgnoreCase(command.token, "/SELFTEST") or equalsIgnoreCase(command.token, "SELFTEST")) return self.selfTest();
-            if (equalsIgnoreCase(command.token, "VALIDATE")) return self.runProjectCommand(.validate, trim(command.rest));
-            if (equalsIgnoreCase(command.token, "PLAN")) return self.runProjectCommand(.plan, trim(command.rest));
-            if (equalsIgnoreCase(command.token, "BUILD")) return self.runProjectCommand(.build, trim(command.rest));
-            if (equalsIgnoreCase(command.token, "CONVERT")) return self.runConvert(trim(command.rest));
+            if (equalsIgnoreCase(command.token, "VALIDATE")) return self.runProjectCommand(.validate, command.rest);
+            if (equalsIgnoreCase(command.token, "PLAN")) return self.runProjectCommand(.plan, command.rest);
+            if (equalsIgnoreCase(command.token, "BUILD")) return self.runProjectCommand(.build, command.rest);
+            if (equalsIgnoreCase(command.token, "CONVERT")) return self.runConvert(command.rest);
         }
 
         self.logLine("error: unknown command");
@@ -83,7 +105,16 @@ const App = struct {
         self.logLine("  R4BUILD.R4X /SELFTEST");
     }
 
-    fn runProjectCommand(self: *App, mode: Mode, project_path: []const u8) i32 {
+    fn runProjectCommand(self: *App, mode: Mode, raw_path: []const u8) i32 {
+        const raw = trim(raw_path);
+        const project_path = if (raw.len != 0 and raw[0] == '"') quoted: {
+            const token = takeToken(raw) orelse return 1;
+            if (trim(token.rest).len != 0) {
+                self.logLine("error: unexpected arguments after project path");
+                return 1;
+            }
+            break :quoted token.token;
+        } else raw;
         if (project_path.len == 0) {
             self.logLine("error: missing project path");
             return 1;
@@ -223,7 +254,7 @@ const App = struct {
 
         self.logPair("name", project.name);
         self.logPair("language", project.language.?.text());
-        self.logPair("build profile", if (project.kind == .r4x) r4os.r4mf.buildProfileName(project.language.?, project.entry_mode.?, project.app_class.?) else project.kind.text());
+        self.logPair("build profile", project.sdk_profile orelse if (project.kind == .r4x) r4os.r4mf.buildProfileName(project.language.?, project.entry_mode.?, project.app_class.?) else project.kind.text());
         self.logPair("target", project.target);
 
         var project_dir: [path_capacity]u8 = .{0} ** path_capacity;
@@ -272,7 +303,7 @@ const App = struct {
             }
         }
 
-        self.logLine(if (project.kind == .r4x) "export: R4XStart derived OK" else "exports: host owner contract required");
+        self.logLine(if (project.kind != .r4x) "exports: host owner contract required" else if (project.platform_generation == 2) "export: R4XStart2 derived OK" else "export: R4XStart derived OK");
         self.logImportCount(project.imports.len);
         return if (ok) project else null;
     }
@@ -287,6 +318,7 @@ const App = struct {
 
     fn checkCapability(self: *App, project: r4os.r4mf.Manifest) bool {
         const decision = r4os.r4mf.capabilities.query(.{
+            .platform_generation = project.platform_generation,
             .language = project.language.?.text(),
             .kind = project.kind.text(),
             .entry_mode = if (project.entry_mode) |entry| entry.text() else null,
@@ -302,6 +334,11 @@ const App = struct {
             self.logLine("capability: inside-R4OS compiler supports exactly one C source");
             return false;
         }
+        if (project.platform_generation == 2) return switch (project.app_class.?) {
+            .console => self.expectExactImports(project.imports, &.{ "R4SYS:Query2:2", "R4DESK:Query2:2" }),
+            .gui => self.expectExactImports(project.imports, &.{ "R4SYS:Query2:2", "R4DESK:Query2:2", "R4DRAW:Query2:2" }),
+            .service => false,
+        };
         return switch (project.app_class.?) {
             .console => self.expectExactImports(project.imports, &.{"R4SYS:Query:1"}),
             .gui => self.expectExactImports(project.imports, &.{ "R4SYS:Query:1", "R4DESK:Query:1", "R4DRAW:Query:1" }),
@@ -345,9 +382,9 @@ const App = struct {
             self.logLine("toolchain status missing: C:\\R4OS\\SDK\\Toolchains\\C\\R4CC.STATUS");
             return false;
         };
-        if (!contains(status_log, "R4CC 0.58.33") or
-            !contains(status_log, "target=x86_64-r4os-r4xstart") or
-            !contains(status_log, "compile=R4X_C_App_Console,R4X_C_App_Desktop") or
+        if (!contains(status_log, "R4CC 0.1.4") or
+            !contains(status_log, "target=x86_64-r4os-r4xstart2") or
+            !contains(status_log, "compile=R4X_C2_Console,R4X_C2_Desktop_OK") or
             !contains(status_log, "host_fallback=disabled") or
             !contains(status_log, "status=OK"))
         {
@@ -378,10 +415,11 @@ const App = struct {
             self.logPair("R4BUILD error: source read failed", spanZ(source_path[0..]));
             return false;
         };
-        const compiled = if (is_desktop_ok)
-            r4cc_core.compileDesktopOk(source, self.code_buffer[0..], self.literal_buffer[0..])
+        const generation2 = project.platform_generation == 2;
+        const compiled = if (generation2)
+            (if (is_desktop_ok) r4cc_core.compileDesktopOk2(source, &self.code_buffer, &self.literal_buffer) else r4cc_core.compileConsole2(source, &self.code_buffer, &self.literal_buffer))
         else
-            r4cc_core.compileConsole(source, self.code_buffer[0..], self.literal_buffer[0..]);
+            (if (is_desktop_ok) r4cc_core.compileDesktopOk(source, &self.code_buffer, &self.literal_buffer) else r4cc_core.compileConsole(source, &self.code_buffer, &self.literal_buffer));
         if (!compiled.ok) {
             self.logWrite("R4CC error");
             if (compiled.line != 0) {
@@ -392,7 +430,11 @@ const App = struct {
             self.logLine(r4cc_core.errorMessage(compiled.err.?));
             return false;
         }
-        self.logPair("R4CC profile", r4os.r4mf.buildProfileName(project.language.?, project.entry_mode.?, project.app_class.?));
+        if (compiled.stdio and project.imports.len != 2) {
+            self.logLine("R4CC error: C2 stdio requires R4SYS:Query2:2 and R4DESK:Query2:2");
+            return false;
+        }
+        self.logPair("R4CC profile", if (generation2) (if (is_desktop_ok) "R4X_C2_Desktop_OK" else "R4X_C2_Console") else r4os.r4mf.buildProfileName(project.language.?, project.entry_mode.?, project.app_class.?));
         self.logWrite("R4CC code bytes: ");
         self.logUsize(compiled.code.len);
         self.logWrite("\r\n");
@@ -407,10 +449,13 @@ const App = struct {
         if (!self.loadProjectResources(spanZ(project_dir[0..]), project, resources[0..], &resource_count, &resource_used)) return false;
 
         self.logLine("R4PACK package: START");
-        const package = if (is_desktop_ok)
-            r4pack_core.packDesktopOkR4X(project.name, compiled.code, resources[0..resource_count], self.source_buffer[0..])
+        const package = if (generation2)
+            (if (is_desktop_ok)
+                r4pack_core.packDesktopOkR4X2(project.name, project.module_version.text, compiled.code, resources[0..resource_count], project.metadata, &self.source_buffer)
+            else
+                r4pack_core.packConsoleStdioR4X2(project.name, project.module_version.text, compiled.code, resources[0..resource_count], project.metadata, &self.source_buffer))
         else
-            r4pack_core.packConsoleR4X(project.name, compiled.code, resources[0..resource_count], self.source_buffer[0..]);
+            (if (is_desktop_ok) r4pack_core.packDesktopOkR4X(project.name, compiled.code, resources[0..resource_count], &self.source_buffer) else r4pack_core.packConsoleR4X(project.name, compiled.code, resources[0..resource_count], &self.source_buffer));
         if (!package.ok) {
             self.logPair("R4PACK error", package.err);
             return false;
@@ -428,8 +473,8 @@ const App = struct {
         } else {
             self.logLine("metadata: r4x.class=console");
         }
-        self.logLine("export: R4XStart");
-        self.logLine("metadata: r4x.start=r4xstart");
+        self.logLine(if (generation2) "export: R4XStart2" else "export: R4XStart");
+        self.logLine(if (generation2) "metadata: r4x.start=r4xstart2" else "metadata: r4x.start=r4xstart");
         self.logLine("metadata: generated_by=R4CC-r4mf-v2");
         self.logLine("R4PACK package: OK");
 
@@ -676,18 +721,69 @@ const App = struct {
     fn readFile(self: *App, path: []const u8, out: []u8) ?[]const u8 {
         var path_z: [path_capacity]u8 = .{0} ** path_capacity;
         if (!setZResult(path_z[0..], path)) return null;
-        const read = self.sys.fileRead(zptr(path_z[0..]), out);
-        if (read <= 0) return null;
-        const len: usize = @intCast(read);
-        if (len >= out.len) return null;
-        return out[0..len];
+        const name = zptr(path_z[0..]);
+        var budget = r4os.rpc_budget.Budget.fromTimeout(self.output.clock.read, .{ .kind = 1, .nanoseconds = 5_000_000_000 }) catch return null;
+        read_snapshot: while (true) {
+            _ = budget.remainingTicks() catch return null;
+            if (self.root.shouldClose()) return null;
+            const before = switch (r4os.metadata2.info(&self.root.context, name)) {
+                .found => |value| value,
+                .failure => |code| {
+                    if (code != r4os.abi.file_metadata2_error_restart) return null;
+                    self.sys.sleepTicks(0);
+                    continue :read_snapshot;
+                },
+                else => return null,
+            };
+            const size = r4os.metadata2.fileSize(&before) orelse return null;
+            if (before.flags & r4os.abi.file_metadata2_flag_directory != 0 or size == 0 or size >= out.len) return null;
+            var source = r4os.stream_transfer.adapters.FileRead.fromContext2(&self.root.context, name, 0) catch return null;
+            const driver: r4os.stream_transfer.adapters.Driver = .{ .sys = self.sys, .clock = &self.output.clock, .budget = &budget };
+            const progress = driver.read(out[0..@intCast(size)], 64 * 1024, r4os.stream_transfer.adapters.FileRead.step, &source, true) catch return null;
+            if (progress.outcome != @intFromEnum(r4os.stream_transfer.Outcome.complete) or progress.bytes != size) return null;
+            const after = switch (r4os.metadata2.info(&self.root.context, name)) {
+                .found => |value| value,
+                .failure => |code| {
+                    if (code != r4os.abi.file_metadata2_error_restart) return null;
+                    self.sys.sleepTicks(0);
+                    continue :read_snapshot;
+                },
+                else => return null,
+            };
+            if (r4os.metadata2.fileSize(&after) != size or after.flags & r4os.abi.file_metadata2_flag_directory != 0) {
+                self.sys.sleepTicks(0);
+                continue :read_snapshot;
+            }
+            if (r4os.metadata2.identity(&before)) |identity| {
+                const observed = r4os.metadata2.identity(&after) orelse return null;
+                if (!std.meta.eql(identity.*, observed.*)) {
+                    self.sys.sleepTicks(0);
+                    continue :read_snapshot;
+                }
+            }
+            if (before.flags & r4os.abi.file_metadata2_flag_content_revision_valid != 0 and
+                (after.flags & r4os.abi.file_metadata2_flag_content_revision_valid == 0 or before.content_revision != after.content_revision)) return null;
+            return out[0..@intCast(size)];
+        }
     }
 
     fn writeFile(self: *App, path: []const u8, data: []const u8) bool {
         var path_z: [path_capacity]u8 = .{0} ** path_capacity;
-        if (!setZResult(path_z[0..], path)) return false;
-        const written = self.sys.fileWrite(zptr(path_z[0..]), data);
-        return written >= 0 and @as(usize, @intCast(written)) == data.len;
+        if (!setZResult(path_z[0..], path) or self.root.shouldClose()) return false;
+        const name = zptr(path_z[0..]);
+        if (self.sys.fileStreamBegin(name, r4os.abi.file_stream_open_replace) != 0) return false;
+        var published = false;
+        defer {
+            if (!published) _ = self.sys.fileStreamAbort(name);
+        }
+        var target = r4os.stream_transfer.adapters.FileStream.fromContext2(&self.root.context, name, 0) catch return false;
+        var budget = r4os.rpc_budget.Budget.fromTimeout(self.output.clock.read, .{ .kind = 1, .nanoseconds = 5_000_000_000 }) catch return false;
+        const driver: r4os.stream_transfer.adapters.Driver = .{ .sys = self.sys, .clock = &self.output.clock, .budget = &budget };
+        const progress = driver.write(data, 64 * 1024, r4os.stream_transfer.adapters.FileStream.step, &target) catch return false;
+        if (progress.outcome != @intFromEnum(r4os.stream_transfer.Outcome.complete) or progress.bytes != data.len or self.root.shouldClose()) return false;
+        if (self.sys.fileStreamFinish(name, data.len, 0) != 0) return false;
+        published = true;
+        return true;
     }
 
     fn deleteFile(self: *App, path: []const u8) bool {
@@ -706,15 +802,19 @@ const App = struct {
     fn fileExists(self: *App, path: []const u8) bool {
         var path_z: [path_capacity]u8 = .{0} ** path_capacity;
         if (!setZResult(path_z[0..], path)) return false;
-        if (self.sys.fileInfo(zptr(path_z[0..]))) |info| return info.exists != 0 and info.is_dir == 0;
-        return false;
+        return switch (r4os.metadata2.info(&self.root.context, zptr(path_z[0..]))) {
+            .found => |value| value.flags & r4os.abi.file_metadata2_flag_directory == 0,
+            else => false,
+        };
     }
 
     fn dirExists(self: *App, path: []const u8) bool {
         var path_z: [path_capacity]u8 = .{0} ** path_capacity;
         if (!setZResult(path_z[0..], path)) return false;
-        if (self.sys.fileInfo(zptr(path_z[0..]))) |info| return info.exists != 0 and info.is_dir != 0;
-        return false;
+        return switch (r4os.metadata2.info(&self.root.context, zptr(path_z[0..]))) {
+            .found => |value| value.flags & r4os.abi.file_metadata2_flag_directory != 0,
+            else => false,
+        };
     }
 
     fn ensureDirectory(self: *App, path: []const u8) bool {
@@ -761,16 +861,26 @@ const App = struct {
     }
 
     fn logWrite(self: *App, text: []const u8) void {
-        self.sys.write(text);
         if (text.len == 0) return;
-        if (self.log_len >= self.log_buffer.len) {
-            self.log_overflow = true;
+        const available = self.log_buffer.len - self.log_len;
+        const count = @min(text.len, available);
+        @memcpy(self.log_buffer[self.log_len..][0..count], text[0..count]);
+        self.log_len += count;
+        self.log_overflow = self.log_overflow or count != text.len;
+        if (self.output.failed) return;
+        const accepted = self.records.appendRecord(text, .info) catch {
+            self.output.failed = true;
+            return;
+        };
+        if (accepted.kind != @intFromEnum(r4os.diagnostics.core.AppendKind.accepted)) {
+            self.output.failed = true;
             return;
         }
-        const writable = @min(text.len, self.log_buffer.len - self.log_len);
-        if (writable < text.len) self.log_overflow = true;
-        @memcpy(self.log_buffer[self.log_len .. self.log_len + writable], text[0..writable]);
-        self.log_len += writable;
+        const sent = self.records.flushOnce(@intCast(text.len), r4os.launch_io.Output.recordSink, self.output) catch {
+            self.output.failed = true;
+            return;
+        };
+        if (sent.completed_records != 1) self.output.failed = true;
     }
 
     fn logUsize(self: *App, value: usize) void {
@@ -810,12 +920,11 @@ const App = struct {
     }
 };
 
-fn takeToken(text: []const u8) ?Token {
-    const value = trim(text);
-    if (value.len == 0) return null;
-    var i: usize = 0;
-    while (i < value.len and !isSpace(value[i])) : (i += 1) {}
-    return .{ .token = value[0..i], .rest = trim(value[i..]) };
+fn takeToken(raw: []const u8) ?Token {
+    var failure: r4os.arguments.Failure = .{};
+    var cursor = r4os.arguments.ArgCursor.init(raw, .{}, &failure) catch return null;
+    const token = (cursor.next() catch return null) orelse return null;
+    return .{ .token = token.bytes(raw) catch return null, .rest = cursor.remainingArguments() catch return null };
 }
 
 fn buildArtifactPath(name: []const u8, out: []u8) bool {
@@ -896,12 +1005,14 @@ const selftest_rsrc_project =
     \\NAME=HELLORSRC
     \\VERSION=0.1.0
     \\LANGUAGE=C
+    \\SDK_PROFILE=r4os-c-generation2
     \\SOURCE=src/main.c
     \\ENTRY_MODE=app
     \\APP_CLASS=console
     \\TARGET=/R4OS/SOFTWARE/TERMINAL/HELLORSRC.R4X
     \\IMAGE_SCOPE=none
-    \\IMPORT=R4SYS:Query:1
+    \\IMPORT=R4SYS:Query2:2
+    \\IMPORT=R4DESK:Query2:2
     \\ICON=Assets/Desktop.ico
     \\HELP=Assets/Help.txt
     \\RESOURCE=DATA.BIN:Assets/Data.bin
@@ -1027,12 +1138,14 @@ const selftest_console_project =
     \\NAME=HELLOC
     \\VERSION=0.1.0
     \\LANGUAGE=C
+    \\SDK_PROFILE=r4os-c-generation2
     \\SOURCE=src/main.c
     \\ENTRY_MODE=app
     \\APP_CLASS=console
     \\TARGET=/R4OS/SOFTWARE/TERMINAL/HELLOC.R4X
     \\IMAGE_SCOPE=none
-    \\IMPORT=R4SYS:Query:1
+    \\IMPORT=R4SYS:Query2:2
+    \\IMPORT=R4DESK:Query2:2
 ;
 
 const selftest_desktop_project =
@@ -1041,14 +1154,15 @@ const selftest_desktop_project =
     \\NAME=HELLOGUI
     \\VERSION=0.1.0
     \\LANGUAGE=C
+    \\SDK_PROFILE=r4os-c-generation2
     \\SOURCE=src/main.c
     \\ENTRY_MODE=app
     \\APP_CLASS=gui
     \\TARGET=/SOFTWARE/HELLOGUI/HELLOGUI.R4X
     \\IMAGE_SCOPE=none
-    \\IMPORT=R4SYS:Query:1
-    \\IMPORT=R4DESK:Query:1
-    \\IMPORT=R4DRAW:Query:1
+    \\IMPORT=R4SYS:Query2:2
+    \\IMPORT=R4DESK:Query2:2
+    \\IMPORT=R4DRAW:Query2:2
 ;
 
 const selftest_unsupported_project =
@@ -1093,34 +1207,77 @@ const selftest_legacy_project =
 
 const selftest_console_source =
     \\#include <r4os/r4os.h>
-    \\
-    \\R4OS_TEXT(hello_message, "HELLO from R4BUILD selftest via R4CC");
-    \\
-    \\int32_t r4_app_main(R4App *app)
-    \\{
-    \\    return r4sys_write_line(&app->system, hello_message);
+    \\#include <r4os/app2.h>
+    \\#include <r4os/launch_io_platform2.h>
+    \\R4OS_TEXT(message, "HELLO from R4CC native C2\r\n");
+    \\int32_t r4_app_main(R4App2 *app) {
+    \\    R4Sys system;
+    \\    R4SdkStdio io;
+    \\    if (r4_app2_system(app, &system) != 0) return 1;
+    \\    if (R4SdkStdio2(&app->context, &io) != 0) return 1;
+    \\    R4WaitSetDeadline poll = { .version = 1, .size = sizeof(poll) };
+    \\    uint64_t written = 0;
+    \\    while (written < sizeof(message) - 1) {
+    \\        R4BytePipeProgress progress = { .version = 1, .size = sizeof(progress) };
+    \\        int32_t code = R4SdkStdioWrite(&io, 1, (const uint8_t *)message + written,
+    \\            sizeof(message) - 1 - written, &poll, &progress);
+    \\        if (code != 0) return code;
+    \\        written += progress.bytes;
+    \\        if (progress.state != R4OS_BYTE_PIPE_READY && progress.state != R4OS_BYTE_PIPE_WOULD_BLOCK) return 1;
+    \\        if (r4_app2_should_close(app)) return 0;
+    \\        if (written < sizeof(message) - 1) r4sys_sleep_ticks(&system, 1);
+    \\    }
+    \\    return 0;
     \\}
 ;
 
 const selftest_desktop_source =
+    \\#include <r4os/app2.h>
     \\#include <r4os/r4os.h>
     \\
     \\R4OS_TEXT(window_title, "HELLOGUI");
     \\R4OS_TEXT(ok_label, "OK");
-    \\R4OS_TEXT(message, "HELLO GUI from R4BUILD selftest");
+    \\R4OS_TEXT(message, "HELLO from HELLOGUI");
     \\
-    \\int32_t r4_app_main(R4App *app)
+    \\static int32_t draw_window(R4Window *window)
     \\{
-    \\    R4Timer timers[1] = {{0}}; R4Window window; R4PaintContext paint;
-    \\    if (!r4_window_open(app, timers, 1, &window)) return R4OS_ERR_NO_GROUP;
-    \\    r4_window_set_title(&window, window_title); r4_window_set_minimum_size(&window, 260, 140);
-    \\    if (!r4_window_begin_paint(&window, &paint)) return R4OS_ERR_NO_FN;
+    \\    R4PaintContext paint;
+    \\    if (!r4_window_begin_paint(window, &paint)) return R4OS_ERR_NO_FN;
     \\    R4Canvas canvas = r4_paint_canvas(&paint);
-    \\    r4_canvas_clear(canvas, 0x00C0C0C0); r4_canvas_rect(canvas, 84, 78, 72, 24, 0x00C0C0C0);
-    \\    r4_canvas_text(canvas, 58, 50, message, 0x000000, 0x00FFFFFF); r4_canvas_text(canvas, 112, 86, ok_label, 0x000000, 0x00C0C0C0); r4_paint_present(&paint);
-    \\    for (;;) { R4MessageNext next = r4_window_wait_message(&window, r4_timeout_forever());
+    \\    r4_canvas_clear(canvas, 0x00C0C0C0);
+    \\    r4_canvas_rect(canvas, 44, 36, 172, 72, 0x00808080);
+    \\    r4_canvas_rect(canvas, 45, 37, 170, 70, 0x00FFFFFF);
+    \\    r4_canvas_rect(canvas, 84, 78, 72, 24, 0x00C0C0C0);
+    \\    r4_canvas_text(canvas, 58, 50, message, 0x000000, 0x00FFFFFF);
+    \\    r4_canvas_text(canvas, 112, 86, ok_label, 0x000000, 0x00C0C0C0);
+    \\    return r4_paint_present(&paint);
+    \\}
+    \\
+    \\static int32_t work(R4App *app)
+    \\{
+    \\    R4Timer timers[1] = {{0}};
+    \\    R4Window window;
+    \\    if (!r4_window_open(app, timers, 1, &window)) return R4OS_ERR_NO_GROUP;
+    \\    r4_window_set_title(&window, window_title);
+    \\    r4_window_set_minimum_size(&window, 260, 140);
+    \\    if (draw_window(&window) < 0) return R4OS_ERR_NO_FN;
+    \\
+    \\    for (;;) {
+    \\        R4MessageNext next = r4_window_wait_message(&window, r4_timeout_forever());
     \\        if (next.state == R4_MESSAGE_NEXT_FAILED) return next.raw_code;
+    \\        if (next.state != R4_MESSAGE_NEXT_MESSAGE) continue;
     \\        if (next.message.kind == R4_MESSAGE_CLOSE) return 0;
-    \\        if (next.message.kind == R4_MESSAGE_MOUSE && next.message.value.mouse.action == R4_MOUSE_UP) return 0; }
+    \\        if (next.message.kind == R4_MESSAGE_RESIZE) draw_window(&window);
+    \\        if (next.message.kind == R4_MESSAGE_MOUSE &&
+    \\            next.message.value.mouse.action == R4_MOUSE_UP &&
+    \\            next.message.value.mouse.x >= 84 && next.message.value.mouse.x < 156 &&
+    \\            next.message.value.mouse.y >= 78 && next.message.value.mouse.y < 102) {
+    \\            return 0;
+    \\        }
+    \\    }
+    \\}
+    \\
+    \\int32_t r4_app_main(R4App2 *app2){
+    \\ R4App app;int32_t rc=r4_app2_facade(app2,&app);if(rc<0)return rc;return work(&app);
     \\}
 ;

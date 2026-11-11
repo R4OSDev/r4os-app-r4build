@@ -1,5 +1,20 @@
 ﻿R4Build
-=======
+-------
 
-R4BUILD.R4X ist der interne R4OS-Buildworker. Seine Compiler- und Packerkerne
-werden aus den explizit gepinnten R4CC- und R4Pack-Paketen bezogen.
+R4BUILD.R4X ist der native R4OS-Buildworker. Seine Compiler- und Packerkerne
+werden aus den explizit gepinnten R4CC- und R4Pack-Paketen bezogen und im
+eigenen Prozess ausgefuehrt. Das Manifest bestimmt Plattformgeneration,
+App-Klasse, Ressourcen und geordnete Imports.
+
+Generation-2-C-Projekte verwenden R4App2 und die nativen SDK-Templates.
+Consoleprojekte importieren R4SYS und R4DESK mit Query2:2. GUI-Projekte
+importieren zusaetzlich R4DRAW. Der Build erzeugt neuen Maschinencode und
+einen R4M0-Container mit R4XStart2, Version2 und passender Startmetadaten.
+
+App2, ArgCursor, begrenzte Diagnoserecords, Metadata2 und StreamTransfer
+tragen den Werkzeugeinstieg und Dateiablauf. Die Standardausgabe folgt der
+atomaren Startbindung des Aufrufers. Der bestehende Ressourcenpacker und
+die explizite R4CP-Konvertierung werden im nativen Selbsttest ausgefuehrt.
+Metadaten-Restarts verwerfen private Lesekopien innerhalb derselben Frist.
+Der Packer uebernimmt Modulname, Modulversion und die deklarierten Metadaten
+aus dem geprueften Manifest.
