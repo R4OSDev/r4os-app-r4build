@@ -578,21 +578,39 @@ const App = struct {
         if (!self.writeSelftestProject("C:\\TEMP\\R4BUILD\\LEGACY", "OLD.R4CP", "main.c", selftest_legacy_project, selftest_console_source)) return 1;
         _ = self.deleteFile("C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF");
         _ = self.deleteFile("C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF.TMP");
-        if (self.runConvert("C:\\TEMP\\R4BUILD\\LEGACY\\OLD.R4CP C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF") != 0 or
-            self.runConvert("C:\\TEMP\\R4BUILD\\LEGACY\\OLD.R4CP C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF") != 0)
+        // Format conversion preserves the source/imports. An unknown App1
+        // project must not be admitted as a migrated App2 by the new default.
+        if (self.runConvert("C:\\TEMP\\R4BUILD\\LEGACY\\OLD.R4CP C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF") == 0 or
+            self.fileExists("C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF") or
+            self.fileExists("C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF.TMP"))
+        {
+            self.logLine("selftest old API conversion was not refused before persistence");
+            return 1;
+        }
+        const old_after_refusal = self.readFile("C:\\TEMP\\R4BUILD\\LEGACY\\OLD.R4CP", self.project_buffer[0..]) orelse return 1;
+        if (!equalsBytes(old_after_refusal, selftest_legacy_project)) return 1;
+        self.logLine("selftest old API source unchanged and conversion refused");
+
+        // The positive format-only fixture deliberately supplies the same
+        // known App2 source used above and already migrated imports/entry.
+        if (!self.writeSelftestProject("C:\\TEMP\\R4BUILD\\FORMAT2", "CURRENT.R4CP", "main.c", selftest_current_format_project, selftest_console_source)) return 1;
+        _ = self.deleteFile("C:\\TEMP\\R4BUILD\\FORMAT2\\module.R4MF");
+        _ = self.deleteFile("C:\\TEMP\\R4BUILD\\FORMAT2\\module.R4MF.TMP");
+        if (self.runConvert("C:\\TEMP\\R4BUILD\\FORMAT2\\CURRENT.R4CP C:\\TEMP\\R4BUILD\\FORMAT2\\module.R4MF") != 0 or
+            self.runConvert("C:\\TEMP\\R4BUILD\\FORMAT2\\CURRENT.R4CP C:\\TEMP\\R4BUILD\\FORMAT2\\module.R4MF") != 0)
         {
             self.logLine("selftest converter failed");
             return 1;
         }
-        if (self.runProjectCommand(.validate, "C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF") != 0) return 1;
-        if (!self.writeFile("C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF", "conflicting destination\n") or
-            self.runConvert("C:\\TEMP\\R4BUILD\\LEGACY\\OLD.R4CP C:\\TEMP\\R4BUILD\\LEGACY\\module.R4MF") == 0)
+        if (self.runProjectCommand(.validate, "C:\\TEMP\\R4BUILD\\FORMAT2\\module.R4MF") != 0) return 1;
+        if (!self.writeFile("C:\\TEMP\\R4BUILD\\FORMAT2\\module.R4MF", "conflicting destination\n") or
+            self.runConvert("C:\\TEMP\\R4BUILD\\FORMAT2\\CURRENT.R4CP C:\\TEMP\\R4BUILD\\FORMAT2\\module.R4MF") == 0)
         {
             self.logLine("selftest converter conflict was not rejected");
             return 1;
         }
-        const legacy_after_error = self.readFile("C:\\TEMP\\R4BUILD\\LEGACY\\OLD.R4CP", self.project_buffer[0..]) orelse return 1;
-        if (!equalsBytes(legacy_after_error, selftest_legacy_project)) {
+        const legacy_after_error = self.readFile("C:\\TEMP\\R4BUILD\\FORMAT2\\CURRENT.R4CP", self.project_buffer[0..]) orelse return 1;
+        if (!equalsBytes(legacy_after_error, selftest_current_format_project)) {
             self.logLine("selftest converter changed its source on error");
             return 1;
         }
@@ -1176,7 +1194,7 @@ const selftest_unsupported_project =
     \\APP_CLASS=console
     \\TARGET=/R4OS/SOFTWARE/TERMINAL/UNSUP.R4X
     \\IMAGE_SCOPE=none
-    \\IMPORT=R4SYS:Query:1
+    \\IMPORT=R4SYS:Query2:2
 ;
 
 const selftest_unsupported_source =
@@ -1203,6 +1221,28 @@ const selftest_legacy_project =
     \\[Output]
     \\Artifact=out/OLDAPP.R4X
     \\TargetPath=/R4OS/SOFTWARE/TERMINAL/OLDAPP.R4X
+;
+
+const selftest_current_format_project =
+    \\[Project]
+    \\Name=CURRENTAPP
+    \\ModuleKind=R4X
+    \\Language=C
+    \\BuildProfile=R4X_C_Console
+    \\AppClass=console
+    \\
+    \\[Sources]
+    \\Main=src/main.c
+    \\
+    \\[Imports]
+    \\R4SYS=R4SYS:Query2:2
+    \\
+    \\[Exports]
+    \\Entry=R4XStart:.text:0:1
+    \\
+    \\[Output]
+    \\Artifact=out/CURRENTAPP.R4X
+    \\TargetPath=/R4OS/SOFTWARE/TERMINAL/CURRENTAPP.R4X
 ;
 
 const selftest_console_source =

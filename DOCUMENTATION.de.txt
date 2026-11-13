@@ -18,3 +18,13 @@ die explizite R4CP-Konvertierung werden im nativen Selbsttest ausgefuehrt.
 Metadaten-Restarts verwerfen private Lesekopien innerhalb derselben Frist.
 Der Packer uebernimmt Modulname, Modulversion und die deklarierten Metadaten
 aus dem geprueften Manifest.
+
+R4CP-Konvertierung aendert nur das Projektformat. Sie schreibt unbekannten
+App1-Quellcode oder alte Plattformimporte nicht auf Generation2 um; solche
+Projekte werden vor dem Schreiben der Zieldatei abgelehnt. Die vorhandene
+Konvertierungsprobe verwendet getrennt bereits portierten App2-Quellcode
+und Query2-Importe im historischen Projektformat. Dessen altes Exportfeld
+wird wie bisher durch den aus dem aktuellen Manifest abgeleiteten Einstieg
+ersetzt. Selbsttest, idempotente Konvertierung, Zielkonflikt und unveraenderte
+Quelldateien pruefen diese Grenzen. Die Zig-Sprachgrenze bleibt ein eigener
+Faehigkeitsfehler nach erfolgreicher aktueller Manifestvalidierung.
