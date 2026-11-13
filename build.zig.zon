@@ -5,16 +5,16 @@
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .r4os_sdk = .{
-            .url = "https://github.com/R4OSDev/r4os-sdk/archive/f0689200125c55c50435efc84917f534bc3ebbfc.tar.gz",
-            .hash = "r4os_sdk-0.64.205-NnPzAjU9DQKOKlekYrbzgkjX01YF2uWGOLJTAovBWfit",
+            .url = "https://github.com/R4OSDev/r4os-sdk/archive/2de035e42ee40982f344a1e8d76f8dd925fd9057.tar.gz",
+            .hash = "r4os_sdk-0.64.214-NnPzAqR9HQLJ6a6_GvbBwnxDG6n_wHbGXX3ZggoPb4VX",
         },
         .r4os_r4cc = .{
-            .url = "https://github.com/R4OSDev/r4os-app-r4cc/archive/c15da311c7e634c3ccbb32164f481901302f040c.tar.gz",
-            .hash = "r4os_r4cc-0.1.4-E2UJwLpPAQCanKcL0Pf8Q-D3L1cZbPSAFDaCVmcNXJUl",
+            .url = "https://github.com/R4OSDev/r4os-app-r4cc/archive/131e5e4c55d9a170b2d5e02a928545e22a958971.tar.gz",
+            .hash = "r4os_r4cc-0.1.4-E2UJwLpPAQCP_4kc3Flz4fmZbgTEsfP33HRqcPqbHEXu",
         },
         .r4os_r4pack = .{
-            .url = "https://github.com/R4OSDev/r4os-app-r4pack/archive/782b2156a7521f75411eab3249c8afb8f2f4199a.tar.gz",
-            .hash = "r4os_r4pack-0.1.7-tbCoZvyvAQBQPbDgxJCnPKlEmDkwqc3rBG7PUtODFzh_",
+            .url = "https://github.com/R4OSDev/r4os-app-r4pack/archive/f28290cb989df76b377f4b4878de484384bbdd78.tar.gz",
+            .hash = "r4os_r4pack-0.1.7-tbCoZvyvAQDVlD2W2bdf-hhhxMaT__1y-phN7fkm8vex",
         },
     },
     .paths = .{
