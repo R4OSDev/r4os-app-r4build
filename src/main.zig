@@ -303,7 +303,7 @@ const App = struct {
             }
         }
 
-        self.logLine(if (project.kind != .r4x) "exports: host owner contract required" else if (project.platform_generation == 2) "export: R4XStart2 derived OK" else "export: R4XStart derived OK");
+        self.logLine(if (project.kind != .r4x) "exports: host owner contract required" else "export: R4XStart2 derived OK");
         self.logImportCount(project.imports.len);
         return if (ok) project else null;
     }
@@ -334,18 +334,11 @@ const App = struct {
             self.logLine("capability: inside-R4OS compiler supports exactly one C source");
             return false;
         }
-        if (project.platform_generation == 2) return switch (project.app_class.?) {
+        if (project.platform_generation != 2) return false;
+        return switch (project.app_class.?) {
             .console => self.expectExactImports(project.imports, &.{ "R4SYS:Query2:2", "R4DESK:Query2:2" }),
             .gui => self.expectExactImports(project.imports, &.{ "R4SYS:Query2:2", "R4DESK:Query2:2", "R4DRAW:Query2:2" }),
             .service => false,
-        };
-        return switch (project.app_class.?) {
-            .console => self.expectExactImports(project.imports, &.{"R4SYS:Query:1"}),
-            .gui => self.expectExactImports(project.imports, &.{ "R4SYS:Query:1", "R4DESK:Query:1", "R4DRAW:Query:1" }),
-            .service => blk: {
-                self.logLine("capability: inside-R4OS compiler does not support service apps");
-                break :blk false;
-            },
         };
     }
 
@@ -382,7 +375,7 @@ const App = struct {
             self.logLine("toolchain status missing: C:\\R4OS\\SDK\\Toolchains\\C\\R4CC.STATUS");
             return false;
         };
-        if (!contains(status_log, "R4CC 0.1.4") or
+        if (!contains(status_log, "R4CC ") or
             !contains(status_log, "target=x86_64-r4os-r4xstart2") or
             !contains(status_log, "compile=R4X_C2_Console,R4X_C2_Desktop_OK") or
             !contains(status_log, "host_fallback=disabled") or
@@ -415,11 +408,8 @@ const App = struct {
             self.logPair("R4BUILD error: source read failed", spanZ(source_path[0..]));
             return false;
         };
-        const generation2 = project.platform_generation == 2;
-        const compiled = if (generation2)
-            (if (is_desktop_ok) r4cc_core.compileDesktopOk2(source, &self.code_buffer, &self.literal_buffer) else r4cc_core.compileConsole2(source, &self.code_buffer, &self.literal_buffer))
-        else
-            (if (is_desktop_ok) r4cc_core.compileDesktopOk(source, &self.code_buffer, &self.literal_buffer) else r4cc_core.compileConsole(source, &self.code_buffer, &self.literal_buffer));
+        if (project.platform_generation != 2) return false;
+        const compiled = if (is_desktop_ok) r4cc_core.compileDesktopOk2(source, &self.code_buffer, &self.literal_buffer) else r4cc_core.compileConsole2(source, &self.code_buffer, &self.literal_buffer);
         if (!compiled.ok) {
             self.logWrite("R4CC error");
             if (compiled.line != 0) {
@@ -434,7 +424,7 @@ const App = struct {
             self.logLine("R4CC error: C2 stdio requires R4SYS:Query2:2 and R4DESK:Query2:2");
             return false;
         }
-        self.logPair("R4CC profile", if (generation2) (if (is_desktop_ok) "R4X_C2_Desktop_OK" else "R4X_C2_Console") else r4os.r4mf.buildProfileName(project.language.?, project.entry_mode.?, project.app_class.?));
+        self.logPair("R4CC profile", if (is_desktop_ok) "R4X_C2_Desktop_OK" else "R4X_C2_Console");
         self.logWrite("R4CC code bytes: ");
         self.logUsize(compiled.code.len);
         self.logWrite("\r\n");
@@ -449,13 +439,10 @@ const App = struct {
         if (!self.loadProjectResources(spanZ(project_dir[0..]), project, resources[0..], &resource_count, &resource_used)) return false;
 
         self.logLine("R4PACK package: START");
-        const package = if (generation2)
-            (if (is_desktop_ok)
-                r4pack_core.packDesktopOkR4X2(project.name, project.module_version.text, compiled.code, resources[0..resource_count], project.metadata, &self.source_buffer)
-            else
-                r4pack_core.packConsoleStdioR4X2(project.name, project.module_version.text, compiled.code, resources[0..resource_count], project.metadata, &self.source_buffer))
+        const package = if (is_desktop_ok)
+            r4pack_core.packDesktopOkR4X2(project.name, project.module_version.text, compiled.code, resources[0..resource_count], project.metadata, &self.source_buffer)
         else
-            (if (is_desktop_ok) r4pack_core.packDesktopOkR4X(project.name, compiled.code, resources[0..resource_count], &self.source_buffer) else r4pack_core.packConsoleR4X(project.name, compiled.code, resources[0..resource_count], &self.source_buffer));
+            r4pack_core.packConsoleStdioR4X2(project.name, project.module_version.text, compiled.code, resources[0..resource_count], project.metadata, &self.source_buffer);
         if (!package.ok) {
             self.logPair("R4PACK error", package.err);
             return false;
@@ -473,8 +460,8 @@ const App = struct {
         } else {
             self.logLine("metadata: r4x.class=console");
         }
-        self.logLine(if (generation2) "export: R4XStart2" else "export: R4XStart");
-        self.logLine(if (generation2) "metadata: r4x.start=r4xstart2" else "metadata: r4x.start=r4xstart");
+        self.logLine("export: R4XStart2");
+        self.logLine("metadata: r4x.start=r4xstart2");
         self.logLine("metadata: generated_by=R4CC-r4mf-v2");
         self.logLine("R4PACK package: OK");
 
@@ -1228,7 +1215,7 @@ const selftest_current_format_project =
     \\Name=CURRENTAPP
     \\ModuleKind=R4X
     \\Language=C
-    \\BuildProfile=R4X_C_Console
+    \\BuildProfile=R4X_C2_Console
     \\AppClass=console
     \\
     \\[Sources]
@@ -1236,9 +1223,10 @@ const selftest_current_format_project =
     \\
     \\[Imports]
     \\R4SYS=R4SYS:Query2:2
+    \\R4DESK=R4DESK:Query2:2
     \\
     \\[Exports]
-    \\Entry=R4XStart:.text:0:1
+    \\Entry=R4XStart2:.text:0:2
     \\
     \\[Output]
     \\Artifact=out/CURRENTAPP.R4X
